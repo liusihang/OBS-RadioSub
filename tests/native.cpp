@@ -61,7 +61,8 @@ void audioTests()
     check(clock.map(20'000'000,now+20'000'000,250'000'000,960,48000,jump)==now+270'000'000,"media time advances");
     clock.map(40'000'000,now+40'000'000,350'000'000,960,48000,jump);
     check(jump,"changing source offset resets timeline");
-    clock.map(0,now+60'000'000,350'000'000,960,48000,jump);
+    clock.map(500'000'000,now+500'000'000,350'000'000,960,48000,jump);
+    clock.map(0,now+520'000'000,350'000'000,960,48000,jump);
     check(jump,"replay/seek backwards resets timeline");
     clock={};
     check(clock.map(now,now+1'000'000,100'000'000,960,48000,jump)==now+100'000'000,"capture host PTS offset counted once");
