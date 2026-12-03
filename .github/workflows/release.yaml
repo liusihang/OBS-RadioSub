@@ -1,0 +1,77 @@
+name: Publish tested release
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_run:
+        description: Successful Build OBS RadioSub run ID
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: radiosub-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BUILD_RUN: ${{ inputs.build_run }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify and publish the tested installers
+        shell: bash
+        run: |
+          python - <<'PY'
+          import hashlib,json,os,re,subprocess,zipfile
+          from pathlib import Path
+
+          repo=os.environ['GITHUB_REPOSITORY']
+          run_id=os.environ['BUILD_RUN']
+          if not re.fullmatch(r'[0-9]+',run_id): raise ValueError('Build run must be numeric')
+          def api(path):
+              return json.loads(subprocess.check_output(['gh','api',f'repos/{repo}/{path}']))
+          run=api(f'actions/runs/{run_id}')
+          assert (run['name'],run['status'],run['conclusion'],run['head_branch']) == (
+              'Build OBS RadioSub','completed','success','main'), 'Only a successful main build can be published'
+          assert run['head_repository']['full_name']==repo
+          sha=run['head_sha']
+          subprocess.run(['git','merge-base','--is-ancestor',sha,'HEAD'],check=True)
+          spec=json.loads(Path('buildspec.json').read_text())
+          version=spec['version']
+          assert re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+',version)
+          notes=Path(f'docs/releases/{version}.md')
+          body=notes.read_text().replace('BUILD_RUN_URL',run['html_url'])
+          Path('release-notes.md').write_text(body)
+          expected={f'obs-radiosub-{version}-{arch}.zip' for arch in ('windows-x64','macos-arm64','macos-x86_64')}
+          artifacts=api(f'actions/runs/{run_id}/artifacts?per_page=100')['artifacts']
+          selected=[a for a in artifacts if a['name'] in expected and not a['expired']]
+          assert {a['name'] for a in selected}==expected and len(selected)==3
+          folder=Path('release-packages');folder.mkdir()
+          files=[]
+          for artifact in selected:
+              target=folder/artifact['name']
+              with target.open('wb') as output:
+                  subprocess.run(['gh','api',f'repos/{repo}/actions/artifacts/{artifact["id"]}/zip'],stdout=output,check=True)
+              digest=hashlib.sha256(target.read_bytes()).hexdigest()
+              assert artifact['digest']=='sha256:'+digest
+              with zipfile.ZipFile(target) as archive:
+                  names=archive.namelist()
+                  assert any(n.endswith('INSTALL.md') for n in names)
+                  assert any('worker/obs-radiosub-worker' in n for n in names)
+                  assert not any(n.endswith('.sqlite') for n in names)
+              files.append(str(target))
+              print(target.name,digest,flush=True)
+          subprocess.run(['gh','release','create',f'v{version}',*files,'--repo',repo,
+                          '--target',sha,'--prerelease','--title',f'OBS RadioSub v{version} 测试版',
+                          '--notes-file','release-notes.md'],check=True)
+          PY
