@@ -58,11 +58,23 @@ void audioTests()
     AudioQueue queue;
     float channel[]={.25f,.5f,.75f,1.f};
     const float *planes[]={channel,channel};
-    for (int i=0;i<70;++i) check(queue.push(planes,4,48000,2,2,i,100,250'000'000,false),"audio enqueue");
+    for (int i=0;i<64;++i) check(queue.push(planes,4,48000,2,2,i,100,250'000'000,false),"audio enqueue");
+    check(!queue.push(planes,4,48000,2,2,64,100,250'000'000,false),"queue is bounded");
     AudioBlock block;
-    check(queue.pop(block) && block.generation>1,"overflow starts new timeline");
+    check(queue.pop(block),"queued audio available");
     check(block.samples.size()==8 && block.samples[0]==.25f && block.syncNs==250'000'000,"PCM planes copied");
     queue.reset(); check(!queue.pop(block),"reset discards queued audio");
+    check(queue.push(planes,4,48000,2,2,100,100,0,false) && queue.pop(block) && block.generation>1,"fresh timeline follows reset");
+    std::thread producer([&] {
+        for (int i=0;i<10000;++i)
+            while (!queue.push(planes,4,48000,2,2,i,100,0,false)) std::this_thread::yield();
+    });
+    bool ordered=true;
+    for (int i=0;i<10000;++i) {
+        while (!queue.pop(block)) std::this_thread::yield();
+        if (block.timestampNs!=i || block.samples[0]!=.25f) ordered=false;
+    }
+    producer.join(); check(ordered,"producer/consumer contention preserves every PCM block in order");
     SourceClock clock;
     bool jump=false;
     const int64_t now=300'000'000'000LL;
@@ -213,6 +225,8 @@ void moduleTests(const QString &modulePath, const QString &dataPath, const QStri
             std::this_thread::sleep_until(began+std::chrono::microseconds(frame*1'000'000/16000));
         }
         std::cout << "OBS stream captions: bilingual=" << bilingual << " English=" << english << '\n';
+        std::cout << QJsonDocument(sourceStatus(caption)).toJson(QJsonDocument::Compact).constData() << '\n';
+        check(sourceStatus(caption).value("dropped_blocks").toInt()==0,"realtime source delivers PCM without queue drops");
         check(bilingual,"OBS PCM -> frozen worker -> bilingual caption");
         check(english,"OBS PCM -> frozen worker -> English fallback");
         check(!sourceStatus(caption).value("source_text").toString().isEmpty(),"mute test starts with a visible cue");

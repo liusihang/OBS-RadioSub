@@ -58,6 +58,7 @@ class CaptionSource {
     Caption caption_;
     AudioQueue queue_;
     std::atomic<uint64_t> resetRequest_{0}, epoch_{1};
+    std::atomic<uint64_t> droppedBlocks_{0};
     std::thread thread_;
     obs_hotkey_id hotkey_=OBS_INVALID_HOTKEY_ID;
     QImage image_;
@@ -85,8 +86,9 @@ class CaptionSource {
         const auto channels=uint32_t(get_audio_channels(info.speakers));
         for (uint32_t i=0;i<channels && i<MAX_AV_PLANES;++i) planes[i]=reinterpret_cast<const float *>(audio->data[i]);
         if (!s.queue_.push(planes,audio->frames,info.samples_per_sec,channels,int(info.speakers),
-                           int64_t(audio->timestamp),int64_t(os_gettime_ns()),obs_source_get_sync_offset(source),muted))
-            ++s.resetRequest_;
+                           int64_t(audio->timestamp),int64_t(os_gettime_ns()),obs_source_get_sync_offset(source),muted)) {
+            ++s.droppedBlocks_; ++s.resetRequest_;
+        }
     }
     static void mediaReset(void *data, calldata_t *)
     {
@@ -108,7 +110,8 @@ class CaptionSource {
         const auto c=s.snapshot();
         const QJsonObject object{{"state",c.state},{"message",c.message},{"audio_id",c.audioId},
             {"source_text",c.source},{"translated_text",c.translation},{"source_kind",c.kind},
-            {"valid_until_us",double(c.untilUs)},{"epoch",double(c.epoch)}};
+            {"valid_until_us",double(c.untilUs)},{"epoch",double(c.epoch)},
+            {"stream_epoch",double(s.epoch_.load())},{"dropped_blocks",double(s.droppedBlocks_.load())}};
         const auto json=QJsonDocument(object).toJson(QJsonDocument::Compact);
         calldata_set_string(result,"json",json.constData());
     }

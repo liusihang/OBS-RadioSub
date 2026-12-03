@@ -4,8 +4,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
-#include <deque>
-#include <mutex>
+#include <array>
+#include <atomic>
 #include <vector>
 
 namespace radiosub {
@@ -20,38 +20,44 @@ struct AudioBlock {
 
 // Only copies PCM in the OBS callback. No pipe writes, resampling or matching.
 class AudioQueue {
-    std::mutex mutex_;
-    std::deque<AudioBlock> blocks_;
-    uint64_t generation_ = 1;
     static constexpr size_t maxBlocks = 64;
+    std::array<AudioBlock,maxBlocks> blocks_;
+    std::atomic<uint64_t> head_{0},tail_{0},generation_{1};
 public:
     bool push(const float *const *planes, uint32_t frames, uint32_t rate, uint32_t channels,
               int speakers, int64_t timestampNs, int64_t receivedNs, int64_t syncNs, bool muted)
     {
-        // Never wait for the process thread while holding an OBS audio callback.
-        std::unique_lock lock(mutex_, std::try_to_lock);
-        if (!lock.owns_lock()) return false;
+        // One selected source serializes its callbacks; the process thread is
+        // the only consumer. A busy consumer never turns into a lost PCM block.
         if (!frames || frames > 16384 || !rate || channels == 0 || channels > 8) return false;
-        if (blocks_.size() >= maxBlocks) { blocks_.clear(); ++generation_; }
+        const auto head=head_.load(std::memory_order_relaxed);
+        if (head-tail_.load(std::memory_order_acquire)>=maxBlocks) return false;
         AudioBlock block;
         block.frames=frames; block.rate=rate; block.channels=channels; block.speakers=speakers;
         block.timestampNs=timestampNs; block.receivedNs=receivedNs; block.syncNs=syncNs;
-        block.generation=generation_; block.muted=muted;
+        block.generation=generation_.load(std::memory_order_acquire); block.muted=muted;
         block.samples.resize(size_t(frames)*channels);
         for (uint32_t channel=0; channel<channels; ++channel) {
             if (planes[channel]) std::copy_n(planes[channel], frames, block.samples.data()+size_t(channel)*frames);
             else std::fill_n(block.samples.data()+size_t(channel)*frames, frames, 0.f);
         }
-        blocks_.push_back(std::move(block));
+        blocks_[head%maxBlocks]=std::move(block);
+        head_.store(head+1,std::memory_order_release);
         return true;
     }
     bool pop(AudioBlock &block)
     {
-        std::lock_guard lock(mutex_);
-        if (blocks_.empty()) return false;
-        block=std::move(blocks_.front()); blocks_.pop_front(); return true;
+        auto tail=tail_.load(std::memory_order_relaxed);
+        while (tail!=head_.load(std::memory_order_acquire)) {
+            block=std::move(blocks_[tail%maxBlocks]);
+            tail_.store(++tail,std::memory_order_release);
+            if (block.generation==generation_.load(std::memory_order_acquire)) return true;
+        }
+        return false;
     }
-    void reset() { std::lock_guard lock(mutex_); blocks_.clear(); ++generation_; }
+    // A media/control thread can invalidate queued audio without touching
+    // either producer or consumer indices. The consumer discards old epochs.
+    void reset() { generation_.fetch_add(1,std::memory_order_acq_rel); }
 };
 
 struct SourceClock {
