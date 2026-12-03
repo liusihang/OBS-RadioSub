@@ -81,7 +81,7 @@ class CaptionSource {
     {
         auto &s=*static_cast<CaptionSource *>(data);
         obs_audio_info info{};
-        if (s.stop_.load() || !obs_get_audio_info(&info)) return;
+        if (s.stop_.load() || !audio->frames || !obs_get_audio_info(&info)) return;
         const float *planes[MAX_AV_PLANES]{};
         const auto channels=uint32_t(get_audio_channels(info.speakers));
         for (uint32_t i=0;i<channels && i<MAX_AV_PLANES;++i) planes[i]=reinterpret_cast<const float *>(audio->data[i]);
@@ -225,6 +225,8 @@ class CaptionSource {
                 // Clear its held cue without waiting for another audio packet.
                 if (obs_source_muted(target) || !obs_source_enabled(target)) {
                     if (!wasMuted) { queue_.reset(); resetStream(); wasMuted=true; }
+                    AudioBlock ignored;
+                    for (int count=0;count<64 && queue_.pop(ignored);++count) {}
                     status("MUTED");
                     continue;
                 }

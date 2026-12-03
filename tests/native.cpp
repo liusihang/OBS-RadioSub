@@ -235,6 +235,20 @@ void moduleTests(const QString &modulePath, const QString &dataPath, const QStri
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
         const auto muted=sourceStatus(caption);
         check(muted.value("source_text").toString().isEmpty() && muted.value("state")=="MUTED","mute clears old caption");
+        const auto mutedEpoch=muted.value("stream_epoch");
+        float silence[320]{};
+        const auto muteBegan=std::chrono::steady_clock::now();
+        const auto muteStamp=os_gettime_ns();
+        for (int i=0;i<90;++i) {
+            obs_source_audio silent{}; silent.data[0]=reinterpret_cast<const uint8_t *>(silence);
+            silent.frames=320; silent.samples_per_sec=16000; silent.format=AUDIO_FORMAT_FLOAT;
+            silent.speakers=SPEAKERS_MONO; silent.timestamp=muteStamp+uint64_t(i)*20'000'000;
+            obs_source_output_audio(game,&silent);
+            std::this_thread::sleep_until(muteBegan+std::chrono::milliseconds((i+1)*20));
+        }
+        const auto stillMuted=sourceStatus(caption);
+        check(stillMuted.value("stream_epoch")==mutedEpoch && stillMuted.value("dropped_blocks").toInt()==0,
+              "continuing muted PCM drains without overflow or repeated resets");
     }
     obs_source_release(caption);
     // This audio-only harness has no video thread, so the convenience
