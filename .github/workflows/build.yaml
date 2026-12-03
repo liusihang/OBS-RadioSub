@@ -1,0 +1,141 @@
+name: Build OBS RadioSub
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  plugin:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: windows-x64
+            runner: windows-2022
+            python_arch: x64
+            qt_platform: "minimal:enable_fonts"
+          - target: macos-arm64
+            runner: macos-15
+            python_arch: arm64
+            mac_arch: arm64
+            qt_platform: offscreen
+          - target: macos-x86_64
+            runner: macos-15-intel
+            python_arch: x64
+            mac_arch: x86_64
+            qt_platform: offscreen
+    env:
+      QT_QPA_PLATFORM: ${{ matrix.qt_platform }}
+      CONFIGURATION: RelWithDebInfo
+      PACKAGE_TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          architecture: ${{ matrix.python_arch }}
+      - name: Install CI tools and worker dependencies
+        run: >-
+          python -m pip install --only-binary=:all: cmake==3.31.6
+          -r backend/requirements-build.txt -r backend/requirements-test.txt
+      - name: Test and freeze worker
+        run: |
+          python -m unittest discover -s tests/python -v
+          python scripts/build_worker.py
+          python scripts/build_worker.py --make-fixture dist/test-fixture
+        shell: bash
+
+      - name: Configure, build and stage on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cmake --preset windows-x64 -DENABLE_QT=ON -DENABLE_TESTING=ON
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build --preset windows-x64 --parallel
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --install build_x64 --config $env:CONFIGURATION --prefix dist/native
+      - name: Configure and build on macOS
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          MAC_ARCH: ${{ matrix.mac_arch }}
+        run: |
+          cmake --preset macos -DENABLE_QT=ON -DENABLE_TESTING=ON \
+            -DCMAKE_OSX_ARCHITECTURES="$MAC_ARCH" -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
+          cmake --build --preset macos --parallel
+
+      - name: Test, package and verify the Windows installation
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $spec = Get-Content buildspec.json -Raw | ConvertFrom-Json
+          $qt = Join-Path $pwd ".deps/obs-deps-qt6-$($spec.dependencies.qt6.version)-x64"
+          $obsDeps = Join-Path $pwd ".deps/obs-deps-$($spec.dependencies.prebuilt.version)-x64"
+          $originalPath = $env:PATH
+          $env:PATH = "$($pwd.Path)/.deps/bin/64bit;$qt/bin;$obsDeps/bin;$originalPath"
+          $env:QT_PLUGIN_PATH = Join-Path $qt 'plugins'
+          ctest --test-dir build_x64 -C $env:CONFIGURATION --output-on-failure --no-tests=error
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+          python scripts/package_plugin.py --target $env:PACKAGE_TARGET --native dist/native/obs-radiosub
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $zip = "dist/packages/$($spec.name)-$($spec.version)-$env:PACKAGE_TARGET.zip"
+          $extracted = Join-Path $env:RUNNER_TEMP 'obs-radiosub-unpacked'
+          $plugins = Join-Path $env:RUNNER_TEMP 'OBS test install/plugins'
+          Expand-Archive -LiteralPath $zip -DestinationPath $extracted
+          & (Join-Path $extracted 'install_windows.ps1') -PluginRoot $plugins
+          $data = Join-Path $plugins 'obs-radiosub/data'
+          & "build_x64/$env:CONFIGURATION/radiosub-tests.exe" `
+            --module (Join-Path $plugins 'obs-radiosub/bin/64bit/obs-radiosub.dll') --data $data `
+            --fixture dist/test-fixture --preview dist/previews
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:PATH = $originalPath
+          python scripts/build_worker.py --smoke-only --worker-exe (Join-Path $data 'worker/obs-radiosub-worker.exe')
+      - name: Test, package and verify the macOS installation
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          qt="$PWD/.deps/obs-deps-qt6-$(jq -r '.dependencies.qt6.version' buildspec.json)-universal"
+          deps="$PWD/.deps/obs-deps-$(jq -r '.dependencies.prebuilt.version' buildspec.json)-universal"
+          export DYLD_FRAMEWORK_PATH="$PWD/.deps/Frameworks:$qt/lib"
+          export DYLD_LIBRARY_PATH="$deps/lib:$qt/lib"
+          export QT_PLUGIN_PATH="$qt/plugins"
+          ctest --test-dir build_macos -C "$CONFIGURATION" --output-on-failure --no-tests=error
+
+          python scripts/package_plugin.py --target "$PACKAGE_TARGET" \
+            --native "build_macos/$CONFIGURATION/obs-radiosub.plugin"
+          zip="dist/packages/$(jq -r '.name + "-" + .version' buildspec.json)-$PACKAGE_TARGET.zip"
+          extracted="$RUNNER_TEMP/obs-radiosub-unpacked"
+          ditto -x -k "$zip" "$extracted"
+          test_home="$RUNNER_TEMP/OBS test install"
+          HOME="$test_home" bash "$extracted/install_macos.sh"
+          bundle="$test_home/Library/Application Support/obs-studio/plugins/obs-radiosub.plugin"
+          data="$bundle/Contents/Resources"
+          codesign --verify --deep --strict "$bundle"
+          "build_macos/$CONFIGURATION/radiosub-tests" \
+            --module "$bundle/Contents/MacOS/obs-radiosub" --data "$data" \
+            --fixture dist/test-fixture --preview dist/previews
+          unset DYLD_FRAMEWORK_PATH DYLD_LIBRARY_PATH
+          python scripts/build_worker.py --smoke-only --worker-exe "$data/worker/obs-radiosub-worker"
+
+      - name: Upload installable ZIP
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist/packages/*.zip
+          archive: false
+          if-no-files-found: error
+      - name: Upload subtitle rendering previews
+        uses: actions/upload-artifact@v7
+        with:
+          name: obs-radiosub-previews-${{ matrix.target }}
+          path: dist/previews/*.png
+          if-no-files-found: error

@@ -1,26 +1,20 @@
-# Exclude everything
-/*
-
-# Except for default project files
-!/.github
-!/build-aux
-!/cmake
-!/data
-!/src
-!.clang-format
-!.gersemirc
-!.gitignore
-!buildspec.json
-!CMakeLists.txt
-!CMakePresets.json
-!LICENSE
-!README.md
-
-# Exclude lock files
-*.lock.json
-
-# Exclude macOS legacy resource forks
 .DS_Store
-
-# Exclude CMake build number cache
 /cmake/.CMakeBuildNumber
+/.reference/
+/.deps/
+/build*/
+/dist/
+/release/
+/stage/
+/.venv/
+__pycache__/
+*.py[cod]
+*.spec
+*.sqlite*
+*.rpf
+*.opus
+*.wav
+*.mp4
+*.zip
+*.dmg
+*.pkg
