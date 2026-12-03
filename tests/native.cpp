@@ -4,6 +4,7 @@
 #include "database.hpp"
 #include <obs-module.h>
 #include <util/platform.h>
+#include <util/base.h>
 #include <QDir>
 #include <QFile>
 #include <QGuiApplication>
@@ -17,6 +18,14 @@
 
 using namespace radiosub;
 void check(bool condition, const char *message) { if (!condition) throw std::runtime_error(message); }
+std::atomic<int> obsErrors{0};
+log_handler_t originalLogHandler=nullptr;
+void *originalLogParam=nullptr;
+void checkedLog(int level,const char *format,va_list args,void *)
+{
+    if (level==LOG_ERROR) ++obsErrors;
+    if (originalLogHandler) originalLogHandler(level,format,args,originalLogParam);
+}
 
 void databaseTests()
 {
@@ -120,6 +129,8 @@ QJsonObject sourceStatus(obs_source_t *source)
 
 void moduleTests(const QString &modulePath, const QString &dataPath, const QString &fixture)
 {
+    base_get_log_handler(&originalLogHandler,&originalLogParam);
+    base_set_log_handler(checkedLog,nullptr);
     check(obs_startup("en-US",nullptr,nullptr),"libobs starts");
     obs_module_t *module=nullptr;
     check(obs_open_module(&module,modulePath.toUtf8().constData(),dataPath.toUtf8().constData())==MODULE_SUCCESS,"plugin dynamic library loads");
@@ -164,15 +175,18 @@ void moduleTests(const QString &modulePath, const QString &dataPath, const QStri
         QFile raw(QDir(fixture).filePath("radio-noisy-16k-mono.f32le"));
         check(raw.open(QIODevice::ReadOnly),"noisy audio fixture");
         bool bilingual=false,english=false;
-        int64_t firstTimestampUs=0;
+        const auto streamStartNs=os_gettime_ns();
+        const int64_t firstTimestampUs=int64_t(streamStartNs/1000);
         const auto began=std::chrono::steady_clock::now();
         uint64_t frame=0;
         while (!raw.atEnd()) {
             const auto bytes=raw.read(320*4);
             obs_source_audio audio{}; audio.data[0]=reinterpret_cast<const uint8_t *>(bytes.constData());
             audio.frames=uint32_t(bytes.size()/4); audio.samples_per_sec=16000;
-            audio.format=AUDIO_FORMAT_FLOAT; audio.speakers=SPEAKERS_MONO; audio.timestamp=os_gettime_ns();
-            if (!firstTimestampUs) firstTimestampUs=int64_t(audio.timestamp/1000);
+            audio.format=AUDIO_FORMAT_FLOAT; audio.speakers=SPEAKERS_MONO;
+            // A source's PTS follows sample time, even when its producer thread
+            // is briefly descheduled. Do not stamp catch-up blocks as simultaneous.
+            audio.timestamp=streamStartNs+frame*1'000'000'000ULL/16000;
             obs_source_output_audio(game,&audio);
             frame+=audio.frames;
             const auto got=sourceStatus(caption);
@@ -186,6 +200,7 @@ void moduleTests(const QString &modulePath, const QString &dataPath, const QStri
             if (bilingual && english) break;
             std::this_thread::sleep_until(began+std::chrono::microseconds(frame*1'000'000/16000));
         }
+        std::cout << "OBS stream captions: bilingual=" << bilingual << " English=" << english << '\n';
         check(bilingual,"OBS PCM -> frozen worker -> bilingual caption");
         check(english,"OBS PCM -> frozen worker -> English fallback");
         check(!sourceStatus(caption).value("source_text").toString().isEmpty(),"mute test starts with a visible cue");
@@ -196,8 +211,14 @@ void moduleTests(const QString &modulePath, const QString &dataPath, const QStri
         check(muted.value("source_text").toString().isEmpty() && muted.value("state")=="MUTED","mute clears old caption");
     }
     obs_source_release(caption);
+    // OBS destroys sources on a queue. Let the caption source stop its worker
+    // and release the selected input before tearing the libobs context down.
+    obs_wait_for_destroy_queue();
     if (game) obs_source_release(game);
+    obs_wait_for_destroy_queue();
     obs_shutdown();
+    base_set_log_handler(originalLogHandler,originalLogParam);
+    check(obsErrors.load()==0,"OBS lifecycle completed without error logs");
     std::cout << "OBS module load, source creation and shutdown passed\n";
 }
 
