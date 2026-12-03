@@ -15,6 +15,7 @@ include(defaults)
 include(helpers)
 
 add_library(${CMAKE_PROJECT_NAME} MODULE)
+target_compile_features(${CMAKE_PROJECT_NAME} PRIVATE cxx_std_20)
 
 find_package(libobs REQUIRED)
 target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE OBS::libobs)
@@ -44,6 +45,7 @@ set_target_properties_plugin(${CMAKE_PROJECT_NAME} PROPERTIES OUTPUT_NAME ${_nam
 if(ENABLE_TESTING)
   enable_testing()
   add_executable(radiosub-tests tests/native.cpp src/caption.cpp)
+  target_compile_features(radiosub-tests PRIVATE cxx_std_20)
   target_include_directories(radiosub-tests PRIVATE src)
   target_link_libraries(radiosub-tests PRIVATE Qt6::Core Qt6::Gui OBS::libobs)
   add_test(NAME radiosub-policy-rendering COMMAND radiosub-tests)

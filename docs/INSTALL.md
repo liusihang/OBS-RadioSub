@@ -66,8 +66,9 @@ xattr -dr com.apple.quarantine "$HOME/Library/Application Support/obs-studio/plu
    本机 GameSub 的 `library.sqlite`、`Radio_library_CHS.sqlite` 或
    `Radio_library_CHT.sqlite`，也可选择包含这些文件的目录。安装包不包含
    游戏音频、字幕或指纹数据库。把数据库存放在插件目录之外。
-3. 把字幕源放在视频源之上，在画布上调整位置（通常为底部居中）。
-   播放该字幕库覆盖的节目后，字幕会在识别锁定时显示。
+3. 把字幕源放在视频源之上，保持全画布大小。在来源属性中选择上部、官方字幕
+   上方或官方字幕下方；默认沿用 Veyra 的下方避让布局。播放该字幕库覆盖的
+   节目后，字幕会在识别锁定时显示。
 
 如果源列表里没有电台/播客字幕，检查 **帮助 → 日志文件 → 查看当前日志**
 （Help → Log Files → View Current Log），查找 `obs-radiosub`，并核对插件架构

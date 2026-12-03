@@ -218,6 +218,13 @@ class CaptionSource {
                 }
                 process.waitForReadyRead(5);
                 if (!events(process,pending,ready,outstanding) || process.state()==QProcess::NotRunning) break;
+                // A muted/disabled source can stop sending PCM altogether.
+                // Clear its held cue without waiting for another audio packet.
+                if (obs_source_muted(target) || !obs_source_enabled(target)) {
+                    if (!wasMuted) { queue_.reset(); resetStream(); wasMuted=true; }
+                    status("MUTED");
+                    continue;
+                }
                 AudioBlock block;
                 // Bound every pass so process stderr/control events stay serviced.
                 for (int count=0;count<8 && queue_.pop(block);++count) {
