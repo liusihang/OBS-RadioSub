@@ -35,11 +35,13 @@ jobs:
       QT_QPA_PLATFORM: ${{ matrix.qt_platform }}
       CONFIGURATION: RelWithDebInfo
       PACKAGE_TARGET: ${{ matrix.target }}
+      RADIOSUB_PREVIEW_DIR: ${{ github.workspace }}/dist/previews
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: actions/setup-python@v6
+        id: python
         with:
           python-version: "3.12"
           architecture: ${{ matrix.python_arch }}
@@ -47,10 +49,24 @@ jobs:
         run: >-
           python -m pip install --only-binary=:all: cmake==3.31.6
           -r backend/requirements-build.txt -r backend/requirements-test.txt
-      - name: Test and freeze worker
+      - name: Restore frozen worker
+        id: worker-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: dist/worker/obs-radiosub-worker
+          key: worker-${{ matrix.target }}-python-${{ steps.python.outputs.python-version }}-${{ hashFiles('backend/**', 'scripts/build_worker.py') }}
+      - name: Freeze worker
+        if: steps.worker-cache.outputs.cache-hit != 'true'
+        run: python scripts/build_worker.py
+      - name: Save frozen worker
+        if: steps.worker-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: dist/worker/obs-radiosub-worker
+          key: ${{ steps.worker-cache.outputs.cache-primary-key }}
+      - name: Test worker and generate fixture
         run: |
           python -m unittest discover -s tests/python -v
-          python scripts/build_worker.py
           python scripts/build_worker.py --make-fixture dist/test-fixture
         shell: bash
 
@@ -134,6 +150,7 @@ jobs:
           archive: false
           if-no-files-found: error
       - name: Upload subtitle rendering previews
+        if: always() && hashFiles('dist/previews/*.png') != ''
         uses: actions/upload-artifact@v7
         with:
           name: obs-radiosub-previews-${{ matrix.target }}

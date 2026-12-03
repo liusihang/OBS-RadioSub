@@ -89,6 +89,14 @@ QImage paintCaption(int width, int height, const Caption &caption, const Appeara
     const double y = style.position == Position::Top ? band.rect.top()+2. :
                      band.rect.bottom()-document.size().height()-2.;
     painter.translate(band.rect.left()+2., y);
+    // Qt's outline pass can cover narrow normal-weight glyph interiors.
+    // Match the existing browser's paint-order: stroke, then colored fill.
+    document.drawContents(&painter);
+    QTextCursor fill(&document);
+    fill.select(QTextCursor::Document);
+    QTextCharFormat noOutline;
+    noOutline.setTextOutline(QPen(Qt::NoPen));
+    fill.mergeCharFormat(noOutline);
     document.drawContents(&painter);
     return image;
 }

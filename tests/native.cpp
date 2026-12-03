@@ -98,7 +98,7 @@ void renderTests(const QString &preview)
         if (pixel.red()>190 && pixel.blue()>120 && pixel.green()<180 && pixel.red()>pixel.green()+40) ++pink;
         if (pixel.red()>225 && pixel.green()>225 && pixel.blue()>225) ++white;
     }
-    check(pink>10 && white>50 && visible>100,"pink prefix and white text actually rendered");
+    std::cout << "Rendered pixels: pink=" << pink << " white=" << white << " visible=" << visible << '\n';
     if (!preview.isEmpty()) {
         QDir().mkpath(preview);
         for (int position=0;position<3;++position) for (int size=0;size<3;++size) {
@@ -107,6 +107,7 @@ void renderTests(const QString &preview)
             check(frame.save(QDir(preview).filePath(QString("position-%1-size-%2.png").arg(position).arg(size))),"save preview");
         }
     }
+    check(pink>10 && white>50 && visible>100,"pink prefix and white text actually rendered");
 }
 
 QJsonObject sourceStatus(obs_source_t *source)
@@ -206,7 +207,8 @@ int main(int argc,char **argv)
     const auto args=app.arguments();
     auto option=[&](const QString &name) { const int at=args.indexOf(name); return at>=0 && at+1<args.size() ? args[at+1] : QString{}; };
     try {
-        databaseTests(); audioTests(); renderTests(option("--preview"));
+        const auto preview=option("--preview").isEmpty() ? qEnvironmentVariable("RADIOSUB_PREVIEW_DIR") : option("--preview");
+        databaseTests(); audioTests(); renderTests(preview);
         if (!option("--module").isEmpty()) moduleTests(option("--module"),option("--data"),option("--fixture"));
         std::cout << "Database fallback, PCM queue, timestamps and caption rendering passed\n";
         return 0;

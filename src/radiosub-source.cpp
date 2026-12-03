@@ -64,7 +64,7 @@ class CaptionSource {
     QString presentation_;
     gs_texture_t *texture_=nullptr;
     bool upload_=false;
-    uint32_t width_=1920, height_=1080;
+    std::atomic<uint32_t> width_{1920}, height_{1080};
 
     Settings settings()
     {
@@ -374,7 +374,7 @@ public:
         { std::lock_guard lock(settingsMutex_); style=appearance_; traditional=settings_.traditional(); }
         const auto c=snapshot();
         // Expiry and confidence updates do not repaint identical visible text.
-        const auto key=QString::number(width_)+"|"+QString::number(height_)+"|"+QString::number(style.size)+"|"+
+        const auto key=QString::number(width_.load())+"|"+QString::number(height_.load())+"|"+QString::number(style.size)+"|"+
             QString::number(int(style.position))+"|"+QString::number(style.language)+"|"+QString::number(traditional)+"|"+
             style.font+"|"+c.kind+"|"+c.source+"\x1f"+c.translation;
         if (key==presentation_) return;
@@ -399,8 +399,8 @@ public:
         while (gs_effect_loop(effect,"Draw")) gs_draw_sprite(texture_,0,width_,height_);
         gs_blend_state_pop();
     }
-    uint32_t width() const { return width_; }
-    uint32_t height() const { return height_; }
+    uint32_t width() const { return width_.load(); }
+    uint32_t height() const { return height_.load(); }
 };
 
 void defaults(obs_data_t *settings)
