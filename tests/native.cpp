@@ -12,6 +12,7 @@
 #include <QJsonObject>
 #include <QTemporaryDir>
 #include <chrono>
+#include <atomic>
 #include <iostream>
 #include <stdexcept>
 #include <thread>
@@ -117,6 +118,17 @@ void renderTests(const QString &preview)
         }
     }
     check(pink>10 && white>50 && visible>100,"pink prefix and white text actually rendered");
+    int previousWidth=0;
+    for (int size=0;size<3;++size) {
+        appearance.position=Position::BelowOfficial; appearance.size=size;
+        const auto frame=paintCaption(1920,1080,caption,appearance,false);
+        int left=frame.width(),right=0;
+        for (int y=0;y<frame.height();++y) for (int x=0;x<frame.width();++x) {
+            if (frame.pixelColor(x,y).alpha()>100) { left=std::min(left,x); right=std::max(right,x); }
+        }
+        check(right-left>previousWidth,"actual small, medium and large glyphs increase in size");
+        previousWidth=right-left;
+    }
 }
 
 QJsonObject sourceStatus(obs_source_t *source)
@@ -211,11 +223,12 @@ void moduleTests(const QString &modulePath, const QString &dataPath, const QStri
         check(muted.value("source_text").toString().isEmpty() && muted.value("state")=="MUTED","mute clears old caption");
     }
     obs_source_release(caption);
-    // OBS destroys sources on a queue. Let the caption source stop its worker
-    // and release the selected input before tearing the libobs context down.
-    obs_wait_for_destroy_queue();
+    // This audio-only harness has no video thread, so the convenience
+    // obs_wait_for_destroy_queue() returns early. A queued barrier waits for
+    // the actual destroy thread before the libobs context is torn down.
+    obs_queue_task(OBS_TASK_DESTROY,[](void *) {},nullptr,true);
     if (game) obs_source_release(game);
-    obs_wait_for_destroy_queue();
+    obs_queue_task(OBS_TASK_DESTROY,[](void *) {},nullptr,true);
     obs_shutdown();
     base_set_log_handler(originalLogHandler,originalLogParam);
     check(obsErrors.load()==0,"OBS lifecycle completed without error logs");

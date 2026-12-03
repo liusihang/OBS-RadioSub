@@ -60,7 +60,7 @@ QImage paintCaption(int width, int height, const Caption &caption, const Appeara
         QTextCursor cursor(&document);
         QTextBlockFormat block;
         block.setAlignment(Qt::AlignHCenter);
-        block.setLineHeight(120., QTextBlockFormat::ProportionalHeight);
+        block.setLineHeight(pixelSize*1.2, QTextBlockFormat::FixedHeight);
         cursor.setBlockFormat(block);
         QTextCharFormat text;
         text.setFont(font);
@@ -72,6 +72,7 @@ QImage paintCaption(int width, int height, const Caption &caption, const Appeara
         cursor.insertText(primary, text);
         if (!secondary.isEmpty()) {
             block.setTopMargin(pixelSize*.2);
+            block.setLineHeight(pixelSize*.82*1.2, QTextBlockFormat::FixedHeight);
             cursor.insertBlock(block);
             font.setPixelSize(std::max(1, qRound(pixelSize*.82)));
             text.setFont(font);
