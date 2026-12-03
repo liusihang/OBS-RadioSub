@@ -144,8 +144,10 @@ class CaptionSource {
             if (name=="ready") ready=true;
             else if (name=="credit") outstanding=std::max<int64_t>(0,outstanding-int64_t(event.value("bytes").toDouble()));
             else if (name=="error") { status("ERROR",event.value("message").toString()); return false; }
-            else if (name=="caption" && uint64_t(event.value("epoch").toDouble())==epoch_.load()) {
+            else if (name=="caption") {
+                const auto eventEpoch=uint64_t(event.value("epoch").toDouble());
                 std::lock_guard lock(captionMutex_);
+                if (eventEpoch!=epoch_.load()) continue;
                 caption_.source=event.value("source").toString();
                 caption_.translation=event.value("translation").toString();
                 caption_.kind=event.value("source_kind").toString();
@@ -153,7 +155,7 @@ class CaptionSource {
                 caption_.state=event.value("state").toString("SEARCHING");
                 caption_.message.clear();
                 caption_.untilUs=int64_t(event.value("valid_until_us").toDouble());
-                caption_.epoch=epoch_.load();
+                caption_.epoch=eventEpoch;
             }
         }
         const auto error=process.readAllStandardError();

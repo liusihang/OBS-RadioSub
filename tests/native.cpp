@@ -175,17 +175,20 @@ void moduleTests(const QString &modulePath, const QString &dataPath, const QStri
             if (got.value("audio_id")=="station" && got.value("source_text")=="Live from the station." &&
                 got.value("translated_text")==QString::fromUtf8("電台現場。")) bilingual=true;
             if (got.value("source_text")=="English-only fallback." && got.value("translated_text").toString().isEmpty()) english=true;
+            if (bilingual && english) break;
             std::this_thread::sleep_until(began+std::chrono::microseconds(frame*1'000'000/16000));
         }
         check(bilingual,"OBS PCM -> frozen worker -> bilingual caption");
         check(english,"OBS PCM -> frozen worker -> English fallback");
+        check(!sourceStatus(caption).value("source_text").toString().isEmpty(),"mute test starts with a visible cue");
         obs_source_set_muted(game,true);
         float silence[320]{};
         obs_source_audio audio{}; audio.data[0]=reinterpret_cast<uint8_t *>(silence); audio.frames=320;
         audio.samples_per_sec=16000; audio.format=AUDIO_FORMAT_FLOAT; audio.speakers=SPEAKERS_MONO; audio.timestamp=os_gettime_ns();
         obs_source_output_audio(game,&audio);
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        check(sourceStatus(caption).value("source_text").toString().isEmpty(),"mute clears old caption");
+        const auto muted=sourceStatus(caption);
+        check(muted.value("source_text").toString().isEmpty() && muted.value("state")=="MUTED","mute clears old caption");
     }
     obs_source_release(caption);
     if (game) obs_source_release(game);
